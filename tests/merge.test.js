@@ -20,16 +20,28 @@ test('normalizeMode 兼容 4.4 的 restore 名字', () => {
   assert.equal(normalizeMode(undefined), 'merge');
 });
 
-test('合并模式：一模一样的记录跳过，同 ID 不同内容另存', () => {
-  const current = { records: [rec('a'), rec('b', { title: '旧标题' })], categories: [], tags: [], assets: [] };
+test('合并模式：同 ID 只留一份，不另存孪生记录', () => {
+  const current = { records: [rec('a'), rec('b', { title: '本地改过', updatedAt: new Date(Date.now() + 60000).toISOString() })], categories: [], tags: [], assets: [] };
   const incoming = {
     records: [rec('a'), rec('b', { title: '新标题' }), rec('c')],
     categories: [], tags: [], assets: [],
   };
   const plan = planMerge({ incoming, current, mode: 'merge', uid: () => 'new-id' });
-  assert.equal(plan.skipped, 1);
-  assert.deepEqual(ids(plan.records), ['c', 'new-id']);
-  assert.ok(plan.conflicts.some(x => x.includes('记录 ID 冲突')));
+  assert.equal(plan.skipped, 2);
+  assert.deepEqual(ids(plan.records), ['c']);
+  assert.ok(plan.notes.some(x => x.includes('保留本地')));
+});
+
+test('合并模式：包里的版本确实更新时才采用包里的', () => {
+  const current = { records: [rec('a', { title: '本地旧' })], categories: [], tags: [], assets: [] };
+  const incoming = {
+    records: [rec('a', { title: '包里的新', updatedAt: new Date(Date.now() + 60000).toISOString() })],
+    categories: [], tags: [], assets: [],
+  };
+  const plan = planMerge({ incoming, current, mode: 'merge' });
+  assert.deepEqual(ids(plan.records), ['a']);
+  assert.equal(plan.records[0].title, '包里的新');
+  assert.equal(plan.updated, 1);
 });
 
 test('覆盖模式：同 ID 记录被替换，本地独有记录不受影响', () => {
@@ -53,12 +65,21 @@ test('附件哈希相同但本地二进制丢了：这次要把文件写回去',
   assert.equal(present.skipped, 1);
 });
 
-test('合并模式里同 ID 但哈希不同的附件会另存，二进制跟着改名', () => {
+test('合并模式里同 ID 但哈希不同的附件保留本地，不再复制一份', () => {
   const current = { records: [], categories: [], tags: [], assets: [asset('x', { sha256: 'old' })] };
   const incoming = { records: [], categories: [], tags: [], assets: [asset('x', { sha256: 'new' })] };
   const plan = planMerge({ incoming, current, mode: 'merge', uid: () => 'copy', currentBlobIds: new Set(['x']) });
-  assert.deepEqual(ids(plan.assets), ['copy']);
-  assert.ok(plan.blobIds.has('copy'));
+  assert.deepEqual(ids(plan.assets), []);
+  assert.equal(plan.blobIds.size, 0);
+  assert.ok(plan.notes.some(n => n.includes('保留本地文件')));
+});
+
+test('没有 sha256 的老备份：同名同大小视为同一个文件，不会重复入库', () => {
+  const current = { records: [], categories: [], tags: [], assets: [asset('x', { sha256: '' })] };
+  const incoming = { records: [], categories: [], tags: [], assets: [asset('x', { sha256: '' })] };
+  const plan = planMerge({ incoming, current, mode: 'merge', currentBlobIds: new Set(['x']) });
+  assert.deepEqual(ids(plan.assets), []);
+  assert.equal(plan.skipped, 1);
 });
 
 test('分类父级丢失时降为一级，记录里的无效引用被清掉', () => {

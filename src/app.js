@@ -62,7 +62,7 @@ const state = {
   page: 1,
   editing: null, pendingFiles: [], removedAssetIds: new Set(), pendingCoverIndex: null,
   shortcuts: [], activeShortcut: '',
-  exportMode: 'full', exportParts: [],
+  exportMode: 'full', exportParts: [], exporting: false, pendingImport: null,
   filterGroups: DEFAULT_FILTER_GROUPS.slice(),
   filterField: '',
   // 同一维度可以放多个筛选格（例如两个「自定义字段」）。第 1 个用上面的老字段，
@@ -2555,12 +2555,24 @@ function updateExportEstimate() {
   $('#start-export').disabled = mode === 'selection' && !selectionCount;
 }
 
+let wakeLockRef = null;
+async function keepScreenAwake() {
+  try {
+    if (!navigator.wakeLock?.request) return () => {};
+    wakeLockRef = await navigator.wakeLock.request('screen');
+    return () => { try { wakeLockRef?.release?.(); } catch { /* 释放失败无所谓 */ } wakeLockRef = null; };
+  } catch { return () => {}; }
+}
+
 async function startExport() {
   const mode = state.exportMode;
   if (mode === 'selection' && !state.selected.size) { toast('请先选择要导出的记录', 3000, 'error'); return; }
   const startBtn = $('#start-export');
   startBtn.disabled = true;
   startBtn.textContent = '导出中…';
+  // 安卓上切走会把页面挂起，导出就断在半路；亮屏 + 拦截离开能少踩一次。
+  state.exporting = true;
+  const releaseAwake = await keepScreenAwake();
   $('#export-options').classList.add('hidden');
   $('#part-size-field').classList.add('hidden');
   $('#export-progress').classList.remove('hidden');
@@ -2586,11 +2598,12 @@ async function startExport() {
     }
     state.exportParts = parts;
     bar.style.width = '100%';
-    text.textContent = '导出完成';
+    text.textContent = '打包完成，还需要点「保存文件」才算存下来';
     await new Promise(r => setTimeout(r, 250));
     $('#export-progress').classList.add('hidden');
     renderExportResult(parts);
     updateBackupHint();
+    toast('导出文件已生成，点「保存文件」存到本地', 5000);
     if (mode === 'selection') {
       state.selected.clear();
       state.selecting = false;
@@ -2603,6 +2616,9 @@ async function startExport() {
     startBtn.disabled = false;
     startBtn.textContent = '开始导出';
     toast(`导出失败：${error.message}`, 6000, 'error');
+  } finally {
+    state.exporting = false;
+    releaseAwake();
   }
 }
 
@@ -2748,51 +2764,24 @@ async function handleImport(files) {
     }
 
     const skipAssets = Boolean($('#import-skip-assets')?.checked);
-    const mode = ['overwrite', 'replace'].includes($('#import-mode')?.value) ? $('#import-mode').value : 'merge';
     diag.stage = '读取与校验';
+    // 第一步只扫描：先告诉用户包里有什么、有多少和本地重复，再让他选怎么合。
+    // 以前是选好方式再扫，扫完才发现选错了，只能重来。
     const prepared = await prepareImport(files, {
       verify: true,
       skipAssets,
-      mode,
+      mode: 'merge',
       onProgress: p => {
         const text = `${p.phase || '校验中'}${p.total ? ` · ${p.done}/${p.total}` : ''}`;
         message.textContent = text;
         if (steps[steps.length - 1] !== text) steps.push(text);
       },
     });
-
-    const counts = prepared.report.counts;
-    const added = prepared.report.skipped || 0;
-    const updated = prepared.report.updated || 0;
-    const notes = [...(prepared.report.notes || []), ...(prepared.report.conflicts || [])];
-    const modeTitle = mode === 'replace' ? '确认整库恢复' : mode === 'overwrite' ? '确认覆盖同 ID' : '确认导入';
-    const modeHint = mode === 'replace'
-      ? '整库恢复会先用当前数据拍一份快照，然后清空并写入备份内容；中途失败会自动倒回快照。'
-      : mode === 'overwrite' ? '覆盖同 ID：本地与备份同 ID 的记录、分类、标签、附件用备份版本替换，本地独有的内容保留。'
-      : '合并模式不会覆盖已有内容，ID 冲突会另存为新记录。';
-    const ok = await confirmDialog({
-      title: modeTitle,
-      html: `<p>将写入 ${counts.records} 条记录、${counts.assets} 个附件、${counts.categories} 个分类、${counts.tags} 个标签。</p>
-        ${mode !== 'replace' && updated ? `<p class="hint">其中 ${updated} 项会覆盖本地同 ID 的旧数据。</p>` : ''}
-        ${added ? `<p class="hint">${added} 项和本地完全一样，会自动跳过。</p>` : ''}
-        ${notes.length ? `<p class="hint">${notes.slice(0, 6).map(esc).join('<br>')}${notes.length > 6 ? `<br>…还有 ${notes.length - 6} 条提示` : ''}</p>` : ''}
-        <p class="hint">${modeHint}</p>`,
-      confirmText: mode === 'replace' ? '拍快照并替换' : '开始导入',
-      danger: mode === 'replace',
-    });
-    if (!ok) {
-      note('已取消导入。');
-      return;
-    }
-    diag.stage = '写入本地数据库';
-    note('正在写入…');
-    await commitPreparedImport(prepared);
-    await refresh();
+    state.pendingImport = { prepared, diag, skipAssets, files };
+    showImportChoice(prepared);
+    diag.stage = '等待选择方式';
     message.className = 'inline-message ok';
-    message.innerHTML = `<b>导入完成：${counts.records} 条记录、${counts.assets} 个附件。</b>${mode !== 'replace' && updated ? `<br><small>覆盖 ${updated} 项。</small>` : ''}${mode === 'replace' ? '<br><small>已保留导入前快照，可在「数据中心 → 导入前快照」里回滚。</small>' : ''}${notes.length ? `<br><small>${notes.slice(0, 6).map(esc).join('<br>')}${notes.length > 6 ? `<br>…还有 ${notes.length - 6} 条` : ''}</small>` : ''}`;
-    showImportReport(importDiagLines({ ...diag, ok: true }), { ok: true });
-    if (mode === 'replace') renderSnapshotRow();
-    toast('导入完成');
+    message.textContent = '扫描完成，选一种方式写入；不选就什么都没动。';
   } catch (error) {
     console.error(error);
     const stage = error?.stage || diag.stage || '读取';
@@ -2806,6 +2795,80 @@ async function handleImport(files) {
     toast(`导入失败：${stage}`, 5000, 'error');
   } finally {
     $('#import-file').value = '';
+  }
+}
+
+function showImportChoice(prepared) {
+  const box = $('#import-choice');
+  if (!box) return;
+  const c = prepared.report.incomingCounts || prepared.report.counts || {};
+  const willWrite = prepared.report.counts || {};
+  const same = prepared.report.skipped || 0;
+  const newer = prepared.report.updated || 0;
+  const notes = [...(prepared.report.notes || []), ...(prepared.report.conflicts || [])];
+  box.classList.remove('hidden');
+  box.innerHTML = `<div class="choice-head">
+      <b>包里：${c.records || 0} 条记录、${c.assets || 0} 个附件</b>
+      <small>分类 ${c.categories || 0} · 标签 ${c.tags || 0}${same ? ` · ${same} 项与本地重复` : ''}${newer ? ` · 包里有 ${newer} 项比本地新` : ''}</small>
+      <small>按「合并」写进去会新增 ${willWrite.records || 0} 条、更新 ${newer} 条。</small>
+      ${notes.length ? `<small>${notes.slice(0, 3).map(esc).join('；')}</small>` : ''}
+    </div>
+    <div class="choice-actions">
+      <button class="primary-btn compact" data-import-choice="merge">合并，重复的留较新的那份</button>
+      <button class="secondary-btn" data-import-choice="overwrite">重复的以包为准</button>
+      <button class="ghost-btn" data-import-choice="replace">整库换成这个包</button>
+    </div>`;
+  box.querySelectorAll('[data-import-choice]').forEach(btn => {
+    btn.onclick = () => startChosenImport(btn.dataset.importChoice);
+  });
+}
+
+async function startChosenImport(mode) {
+  const pending = state.pendingImport;
+  const message = $('#import-message');
+  const box = $('#import-choice');
+  if (!pending) { toast('请先选一个备份文件', 3000, 'error'); return; }
+  const buttons = [...box.querySelectorAll('button')];
+  buttons.forEach(b => { b.disabled = true; });
+  try {
+    let prepared = pending.prepared;
+    if (mode !== 'merge') {
+      message.className = 'inline-message';
+      message.textContent = '按这种方式重新读一遍…';
+      prepared = await prepareImport(pending.files, {
+        verify: true,
+        skipAssets: pending.skipAssets,
+        mode,
+        onProgress: p => { message.textContent = `${p.phase || '读取'}${p.total ? ` · ${p.done}/${p.total}` : ''}`; },
+      });
+    }
+    if (mode === 'replace') {
+      const ok = await confirmDialog({
+        title: '整库换成这个包',
+        html: `<p>当前库里的记录会被清空，整体换成备份里的内容。</p>
+          <p class="hint">会先用现在的数据拍一份快照，中途失败自动倒回；快照留在「数据中心 → 导入前快照」。</p>`,
+        confirmText: '拍快照并替换',
+        danger: true,
+      });
+      if (!ok) { buttons.forEach(b => { b.disabled = false; }); return; }
+    }
+    message.className = 'inline-message';
+    message.textContent = '正在写入…';
+    await commitPreparedImport(prepared);
+    await refresh();
+    const total = (state.records || []).length;
+    message.className = 'inline-message ok';
+    message.innerHTML = `<b>写入完成，本地现在共 ${total} 条记录。</b>${mode === 'replace' ? '<br><small>整库已换成包里的内容；导入前的快照可以在数据中心回滚。</small>' : ''}`;
+    box.classList.add('hidden');
+    state.pendingImport = null;
+    toast(mode === 'replace' ? '已整库替换' : '导入完成');
+    if (mode === 'replace') renderSnapshotRow();
+  } catch (error) {
+    console.error(error);
+    message.className = 'inline-message error';
+    message.textContent = `导入失败（${error?.stage || '写入'}）：${error?.message || error}`;
+    buttons.forEach(b => { b.disabled = false; });
+    toast('导入没有完成，详情见上面的提示', 5000, 'error');
   }
 }
 
@@ -3823,6 +3886,12 @@ function showFatal(error) {
 }
 
 async function boot() {
+  // 导出期间别让浏览器直接走掉：安卓切到别的应用、按返回都可能把打包打断。
+  window.addEventListener('beforeunload', event => {
+    if (!state.exporting) return;
+    event.preventDefault();
+    event.returnValue = '';
+  });
   document.body.dataset.view = 'library';
   if (/\.netlify\.app$/i.test(location.hostname)) document.body.classList.add('has-netlify-badge');
   renderAvatar();

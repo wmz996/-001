@@ -570,6 +570,14 @@ async function reconcile(incoming, report, { mode = 'merge' } = {}) {
       ...report,
       notes: [...(report.notes || []), ...plan.notes],
       conflicts: [...(report.conflicts || []), ...plan.conflicts],
+      // 包里的总量：扫描时先报这个，用户才知道「包里有什么」，
+      // 而不是只看到「这次会写几条」。
+      incomingCounts: {
+        records: (incoming.records || []).length,
+        categories: (incoming.categories || []).length,
+        tags: (incoming.tags || []).length,
+        assets: (incoming.assets || []).length,
+      },
       counts: {
         records: plan.records.length, categories: plan.categories.length,
         tags: plan.tags.length, assets: plan.assets.length,

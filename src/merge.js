@@ -1,7 +1,8 @@
 // 米仓 4.5 · 导入合并的纯逻辑（不碰数据库，方便单元测试）
 //
 // 三种模式：
-//   merge     合并：只加新的；ID 撞了但内容不同就另存一份，绝不覆盖本地。
+//   merge     合并：只加新的；ID 撞了内容不同的，同一条记录只留一份——
+//             包里的更新时间更晚才采用包里的，否则保留本地。绝不另存第二份。
 //   overwrite 覆盖同 ID：同 ID 的分类/标签/附件/记录用备份里的版本替换，
 //             本地独有的东西保留（所以它不是「整库恢复」）。
 //   replace   整库恢复：调用方先清空再写入，这里的逻辑等同 overwrite，
@@ -44,6 +45,8 @@ export function planMerge({ incoming, current, currentBlobIds = new Set(), mode 
   const records = [];
   const conflicts = [];
   const notes = [];
+  // 提示只留前面几十条，免得导入几千条时刷屏、也免得把提示数组撑爆内存。
+  const say = text => { if (notes.length < 30) notes.push(text); };
   const blobIds = new Set();
   let skipped = 0;
   let updated = 0;
@@ -54,10 +57,8 @@ export function planMerge({ incoming, current, currentBlobIds = new Set(), mode 
       cats.push(c);
       updated += 1;
     } else if (old && (old.name !== c.name || old.parentId !== c.parentId)) {
-      const id = makeId();
-      catMap.set(c.id, id);
-      cats.push({ ...c, id });
-      conflicts.push(`分类重名/ID 冲突：${c.name}（已另存）`);
+      // 同一条分类只留一份：绝不复制出第二个同名分类，否则库越导越乱。
+      say(`分类「${c.name}」本地已有且不同，保留本地版本。`);
     } else if (!old) {
       cats.push(c);
     }
@@ -70,10 +71,7 @@ export function planMerge({ incoming, current, currentBlobIds = new Set(), mode 
       tags.push(t);
       updated += 1;
     } else if (old && (old.name !== t.name || old.group !== t.group)) {
-      const id = makeId();
-      tagMap.set(t.id, id);
-      tags.push({ ...t, id });
-      conflicts.push(`标签 ID 冲突：${t.name}（已另存）`);
+      say(`标签「${t.name}」本地已有且不同，保留本地版本。`);
     } else if (!old) {
       tags.push(t);
     }
@@ -96,18 +94,24 @@ export function planMerge({ incoming, current, currentBlobIds = new Set(), mode 
       continue;
     }
     const sameHash = Boolean(old.sha256 && a.sha256 && old.sha256 === a.sha256);
+    // 老备份（4.0 之前）里没有 sha256：退回「同名同大小同类型」判断，
+    // 否则同一个文件每次重导都会被当成新文件，库里凭空多出一堆副本。
+    const sameSign = !old.sha256 || !a.sha256
+      ? old.name === a.name && old.size === a.size && old.mime === a.mime
+      : false;
+    const same = sameHash || sameSign;
     const hasLocalBlob = currentBlobIds.has(a.id);
-    if (sameHash && hasLocalBlob) {
+    if (same && hasLocalBlob) {
       assetMap.set(a.id, a.id);
       skipped += 1;
       continue;
     }
     // 元数据一致但本地二进制丢了：这次要把备份里的文件重新写回去，
     // 否则「恢复」永远修不好缺文件的问题。
-    if (sameHash && !hasLocalBlob) {
+    if (same && !hasLocalBlob) {
       assetMap.set(a.id, a.id);
       blobIds.add(a.id);
-      notes.push(`附件「${a.name}」本地文件缺失，已从备份补回。`);
+      say(`附件「${a.name}」本地文件缺失，已从备份补回。`);
       continue;
     }
     if (replace) {
@@ -117,11 +121,9 @@ export function planMerge({ incoming, current, currentBlobIds = new Set(), mode 
       updated += 1;
       continue;
     }
-    const id = makeId();
-    assets.push({ ...a, id });
-    assetMap.set(a.id, id);
-    blobIds.add(id);
-    conflicts.push(`附件 ID 冲突：${a.name}（已另存）`);
+    // 二进制不同也只保留本地那份：导入备份不该把库里的原件换成旧副本。
+    assetMap.set(a.id, a.id);
+    say(`附件「${a.name}」本地已有不同版本，保留本地文件。`);
   }
 
   for (const raw of incoming.records || []) {
@@ -148,8 +150,19 @@ export function planMerge({ incoming, current, currentBlobIds = new Set(), mode 
         updated += 1;
         continue;
       }
-      r.id = makeId();
-      conflicts.push(`记录 ID 冲突：${r.title}（已作为新记录导入）`);
+      // 合并：同一条记录只留一份。重导一份旧备份不该让库里多出一条孪生记录；
+      // 只有包里的版本确实更新，才用它覆盖。
+      const localTime = Date.parse(old.updatedAt || old.createdAt || 0) || 0;
+      const incomingTime = Date.parse(r.updatedAt || r.createdAt || 0) || 0;
+      if (incomingTime > localTime) {
+        records.push(r);
+        updated += 1;
+        say(`「${r.title}」用了包里较新的版本。`);
+      } else {
+        skipped += 1;
+        say(`「${r.title}」本地已有，保留本地版本。`);
+      }
+      continue;
     }
     records.push(r);
   }
@@ -160,13 +173,13 @@ export function planMerge({ incoming, current, currentBlobIds = new Set(), mode 
   for (const c of cats) {
     if (c.parentId && !validCatIds.has(c.parentId)) {
       c.parentId = null;
-      notes.push(`分类「${c.name}」的上级不存在，已调整为一级分类。`);
+      say(`分类「${c.name}」的上级不存在，已调整为一级分类。`);
     }
   }
   for (const r of records) {
     if (r.categoryId && !validCatIds.has(r.categoryId)) {
       r.categoryId = null;
-      notes.push(`记录「${r.title}」引用了不存在的分类，已设为未分类。`);
+      say(`记录「${r.title}」引用了不存在的分类，已设为未分类。`);
     }
     r.tagIds = r.tagIds.filter(id => validTagIds.has(id));
     r.assetIds = r.assetIds.filter(id => validAssetIds.has(id));

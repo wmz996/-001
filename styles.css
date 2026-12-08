@@ -163,12 +163,24 @@ small { font-size: 12px; }
 .search-row {
   position: sticky;
   top: var(--topbar-h, 64px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
   z-index: 24;
   margin: 0 -2px 8px;
   padding: calc(6px + env(safe-area-inset-top, 0px)) 2px 8px;
   background: color-mix(in srgb, var(--paper) 92%, transparent);
   backdrop-filter: saturate(140%) blur(12px);
   -webkit-backdrop-filter: saturate(140%) blur(12px);
+}
+.search-row .searchbox { flex: 1 1 auto; min-width: 0; }
+.search-row .filter-toggle {
+  flex: 0 0 auto;
+  height: 46px;
+  padding: 0 14px;
+  border-radius: 14px;
+  box-shadow: var(--shadow-sm);
+  font-size: 13.5px;
 }
 .searchbox {
   display: flex;
@@ -238,7 +250,9 @@ small { font-size: 12px; }
 }
 .type-tabs::-webkit-scrollbar { display: none; }
 .type-tabs button {
-  flex: 1 0 auto;
+  /* 筛选按钮挪到搜索行后，这五个页签按等宽铺满，不会再被裁掉半个字 */
+  flex: 1 1 0;
+  min-width: 0;
   padding: 7px 12px;
   border-radius: 8px;
   font-size: 13.5px;
@@ -248,6 +262,21 @@ small { font-size: 12px; }
 }
 .type-tabs button.selected { background: var(--card); color: var(--ink); box-shadow: var(--shadow-sm); font-weight: 600; }
 .filter-toggle { white-space: nowrap; border: 1px solid var(--line); background: var(--card); }
+.filter-toggle.on { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 30%, transparent); color: var(--accent-ink); }
+
+/* 导入：扫描完再选怎么合 */
+.import-choice {
+  margin: 10px 0 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+}
+.import-choice .choice-head { display: grid; gap: 3px; margin-bottom: 10px; }
+.import-choice .choice-head b { font-size: 14px; }
+.import-choice .choice-head small { color: var(--ink-3); font-size: 12px; }
+.import-choice .choice-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.import-choice .choice-actions button { flex: 1 1 auto; }
 .count-dot {
   display: inline-grid; place-items: center;
   min-width: 16px; height: 16px; margin-left: 5px;
@@ -1590,6 +1619,9 @@ body.has-home-wallpaper #library-view .filter-panel {
 #library-view .type-row { align-items: stretch; }
 #library-view .type-tabs {
   display: grid;
+  /* 排成网格后不会再横向溢出，去掉右侧渐隐，免得「全部」看着像被切掉 */
+  mask-image: none;
+  -webkit-mask-image: none;
   grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
   flex: 1 1 auto;
   min-width: 0;

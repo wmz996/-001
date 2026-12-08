@@ -73,7 +73,11 @@ const topbarH = await page.locator('.topbar').evaluate(el => el.offsetHeight);
 await page.evaluate(() => window.scrollTo(0, 700));
 await page.waitForTimeout(300);
 const box = await page.locator('.searchbox').boundingBox();
-check('滚动后搜索框仍贴顶栏', box && Math.abs(box.y - topbarH) <= 6, `y=${box?.y?.toFixed(1)} topbar=${topbarH}`);
+const row = await page.locator('.search-row').boundingBox();
+check('滚动后搜索框仍贴顶栏', row && row.y <= topbarH + 10 && box.y < 40, `row=${row?.y?.toFixed(1)} box=${box?.y?.toFixed(1)} topbar=${topbarH}`);
+// 筛选按钮和搜索框同一行吸顶，滚动时不会被搜索框盖住
+const filter = await page.locator('#toggle-filters').boundingBox();
+check('筛选按钮与搜索同排吸顶', filter && row && Math.abs((filter.y + filter.height / 2) - (box.y + box.height / 2)) < 12, `filter=${filter?.y?.toFixed(1)} box=${box?.y?.toFixed(1)}`);
 
 // 7. 标签条单行
 const tagRows = await page.locator('.tag-chips').evaluate(el => getComputedStyle(el).gridTemplateRows.split(' ').length);

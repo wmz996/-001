@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="米仓">
-<title>米仓 1.0.0 · 个人资料库</title>
+<title>米仓 1.0.1 · 个人资料库</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -37,6 +37,7 @@
           <input id="search" type="search" placeholder="搜索标题、作者、标签、正文、字段、文件名…" autocomplete="off" enterkeyhint="search">
           <button id="clear-search" class="search-clear" aria-label="清空搜索" hidden>×</button>
         </label>
+        <button class="ghost-btn filter-toggle" id="toggle-filters">筛选<span id="filter-count" class="count-dot" hidden></span></button>
       </div>
 
       <div class="type-row">
@@ -47,7 +48,6 @@
           <button data-type="text" role="tab">文本</button>
           <button class="type-all selected" data-type="all" role="tab">全部</button>
         </div>
-        <button class="ghost-btn filter-toggle" id="toggle-filters">筛选<span id="filter-count" class="count-dot" hidden></span></button>
       </div>
 
       <div id="quick-bar" class="quick-bar" aria-label="快捷入口"></div>
@@ -161,17 +161,12 @@
         <div class="data-actions secondary-row">
           <button class="ghost-btn" id="import-folder-btn">选择整个文件夹</button>
           <label class="check-row"><input type="checkbox" id="import-skip-assets"><span>只导入数据，不导入图片视频</span></label>
-          <label class="check-row"><span>导入方式</span>
-            <select id="import-mode" class="mini-select">
-              <option value="merge">合并（只加新的）</option>
-              <option value="overwrite">覆盖同 ID（保留本地独有）</option>
-              <option value="replace">整库恢复（替换成备份）</option>
-            </select>
-          </label>
+
         </div>
+        <div id="import-choice" class="import-choice hidden"></div>
         <div id="import-message" class="inline-message"></div>
         <div id="import-report" class="import-report hidden"></div>
-        <p class="hint">合并最安全；「覆盖同 ID」用备份里的版本替换同 ID 内容，但本地独有的记录会保留；「整库恢复」会先给当前数据拍一份快照，再整体替换，失败会自动倒回去。手机上建议连着充电器、留足存储空间。</p>
+        <p class="hint">选好文件后会先扫描一遍，把包里有多少条、有多少和本地重复告诉你，再让你决定怎么合。手机上建议连着充电器、留足存储空间，扫描和写入期间不要切走。</p>
       </section>
 
       <section class="panel data-panel">
@@ -342,7 +337,7 @@
 
       <section class="panel" data-settings="cache" data-settings-title="应用与缓存" data-settings-desc="版本、检查更新、清理离线缓存、导出诊断">
         <div class="panel-head">
-          <div><h2>应用与缓存</h2><p id="app-version-line">版本 1.0.0 · 数据格式 v4</p></div>
+          <div><h2>应用与缓存</h2><p id="app-version-line">版本 1.0.1 · 数据格式 v4</p></div>
           <button class="small-btn" id="check-update">检查更新</button>
         </div>
         <div class="data-actions secondary-row">
@@ -355,7 +350,7 @@
 
       <section class="panel about-panel" data-settings="about" data-settings-title="关于米仓" data-settings-desc="版本与开发原则">
         <h2>关于米仓</h2>
-        <div class="about-row"><div><b>版本</b><small>1.0.0 · 本地优先 · 数据格式 v4</small></div><span>2026</span></div>
+        <div class="about-row"><div><b>版本</b><small>1.0.1 · 本地优先 · 数据格式 v4</small></div><span>2026</span></div>
         <p class="hint">米仓不提供账号、云同步或自动抓取。所有资料都在你自己的浏览器里。</p>
       </section>
     </section>
