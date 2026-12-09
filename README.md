@@ -65,3 +65,12 @@ node scripts/ui-smoke.mjs   # 浏览器冒烟（需要全局装 playwright），
 ## 版本号
 
 网页标题、`APP_VERSION`（`src/model.js`）、README、设置页「应用与缓存」这四处统一为 **1.0.0**。数据格式号独立，仍是 **v4**。
+
+## 拾藏历史资料
+
+拾藏历史项目资料已接入本仓库的 `history/shicang2.0-project-files` 子模块，包含早期版本源码、ZIP 备份、产品说明、架构文档、开发记录和 AI 交接资料。
+
+- [历史资料说明](history/README.md)
+- [拾藏原始资料仓库](https://github.com/wmz996/shicang2.0-project-files)
+
+当前米仓 1.0.x 的运行代码仍以本仓库根目录为准。历史子模块用于追溯和对照，不覆盖当前程序，也不改变现有 Pages 入口。
